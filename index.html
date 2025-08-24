@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Tender Voting (Favour / Against)</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; margin: 24px; background:#f6f7fb; }
+    header { display:flex; gap:12px; align-items:center; margin-bottom:18px; }
+    button { cursor:pointer; padding:10px 14px; border-radius:10px; border:0; box-shadow:0 2px 6px rgba(0,0,0,.1); }
+    .connect { background:#111; color:#fff; }
+    .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap:16px; }
+    .card { background:#fff; border-radius:16px; padding:16px; box-shadow:0 6px 16px rgba(0,0,0,.08); }
+    .title { font-weight:700; margin:0 0 6px; }
+    .desc { color:#444; font-size:14px; margin:0 0 12px; }
+    .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+    .pill { font-size:12px; background:#eef1f6; padding:6px 8px; border-radius:999px; }
+    .vote { display:flex; gap:8px; margin-top:10px; }
+    .ok { background:#0ea5e9; color:#fff; }
+    .no { background:#ef4444; color:#fff; }
+    .count { font-size:12px; opacity:.8; }
+    .small { font-size:12px; opacity:.8; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/ethers@5.7.2/dist/ethers.umd.min.js"></script>
+</head>
+<body>
+  <header>
+    <h2 style="margin:0;">Tender Voting</h2>
+    <button id="connectBtn" class="connect">Connect MetaMask</button>
+    <span id="status" class="small">Not connected</span>
+  </header>
+
+  <div class="grid" id="cards"></div>
+
+  <script>
+    // ===== 1) CONFIG: put your contract details here =====
+    const CONTRACT_ADDRESS = "0xf8e81D47203A594245E36C48e151709F0C19fBe8";
+    const CONTRACT_ABI = [ // replace this ABI with your actual ABI array
+      "function vote(string memory candidate) public",
+      "function getVotes(string memory candidate) public view returns (uint256)"
+    ];
+
+    const TENDERS = [
+      { id: "Tender1", title: "Road Repair (Ward 14)", amount: "₹48,00,000", deadline: "2025-10-01", desc: "Resurfacing 3.2 km, hot mix." },
+      { id: "Tender2", title: "School Roof Renovation", amount: "₹22,50,000", deadline: "2025-09-15", desc: "Replace asbestos with metal sheets." },
+      { id: "Tender3", title: "Smart Lights – Phase II", amount: "₹1,05,00,000", deadline: "2025-09-30", desc: "Install 500 LED poles with CMS." }
+    ];
+
+    // ===== 2) Web3 wiring =====
+    let provider, signer, contract;
+
+    async function connect() {
+      if (!window.ethereum) {
+        alert("MetaMask not found. Install it first.");
+        return;
+      }
+      try {
+        await window.ethereum.request({ method: 'eth_requestAccounts' });
+        provider = new ethers.providers.Web3Provider(window.ethereum);
+        signer = provider.getSigner();
+        contract = new ethers.Contract(CONTRACT_ADDRESS, CONTRACT_ABI, signer);
+        const addr = await signer.getAddress();
+        document.getElementById("status").textContent = "Connected ✅ " + addr.slice(0, 6) + "..." + addr.slice(-4);
+        await renderAllCounts();
+      } catch (err) {
+        console.error("MetaMask connection error:", err);
+        alert("Connection failed.");
+      }
+    }
+
+    document.getElementById("connectBtn").onclick = connect;
+
+    // ===== 3) UI rendering =====
+    const cardsDiv = document.getElementById("cards");
+
+    function makeCard(t) {
+      const el = document.createElement("div");
+      el.className = "card";
+      el.innerHTML = `
+        <div class="title">${t.title}</div>
+        <div class="desc">${t.desc}</div>
+        <div class="row">
+          <span class="pill">Amount: ${t.amount}</span>
+          <span class="pill">Deadline: ${t.deadline}</span>
+        </div>
+        <div class="vote">
+          <button class="ok" id="fav-${t.id}">Favour</button>
+          <button class="no" id="ag-${t.id}">Against</button>
+          <span class="count" id="counts-${t.id}">Favour: … | Against: …</span>
+        </div>
+      `;
+      el.querySelector("#fav-" + t.id).onclick = () => voteTender(t.id, "Favour");
+      el.querySelector("#ag-" + t.id).onclick = () => voteTender(t.id, "Against");
+      return el;
+    }
+
+    function renderCards() {
+      cardsDiv.innerHTML = "";
+      TENDERS.forEach(t => cardsDiv.appendChild(makeCard(t)));
+    }
+
+    renderCards();
+
+    // ===== 4) Contract helpers =====
+    function key(id, side) {
+      return ${id}-${side}; // matches the way the contract expects vote keys
+    }
+
+    async function voteTender(id, side) {
+      if (!contract) {
+        alert("Connect MetaMask first.");
+        return;
+      }
+      try {
+        const tx = await contract.vote(key(id, side));
+        document.getElementById("status").textContent = "Submitting tx… " + tx.hash.slice(0, 10) + "…";
+        await tx.wait();
+        document.getElementById("status").textContent = "Vote recorded ✅";
+        await updateCounts(id);
+      } catch (e) {
+        console.error(e);
+        alert(e?.data?.message || e?.message || "Transaction failed");
+      }
+    }
+
+    async function getCount(candidate) {
+      if (!contract) return 0;
+      const n = await contract.getVotes(candidate);
+      return n.toString();
+    }
+
+    async function updateCounts(id) {
+      const fav = await getCount(key(id, "Favour"));
+      const ag = await getCount(key(id, "Against"));
+      document.getElementById("counts-" + id).textContent = Favour: ${fav} | Against: ${ag};
+    }
+
+    async function renderAllCounts() {
+      for (const t of TENDERS) await updateCounts(t.id);
+    }
+  </script>
+</body>
+</html>
